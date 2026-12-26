@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>一路向北 · 云端连接测试</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf2f6;color:#193247;font:16px/1.6 -apple-system,BlinkMacSystemFont,Arial,sans-serif}main{max-width:520px;margin:auto;padding:28px 18px}h1{font-size:25px;margin:0 0 10px}p{margin:8px 0 16px}section{background:white;border-radius:14px;padding:18px;margin:14px 0}label{font-weight:600;display:block}input,button{font:inherit;width:100%;padding:12px;border-radius:9px;margin-top:8px}input{border:1px solid #9aadb9}button{border:0;background:#155c86;color:white;font-weight:600}button:disabled{opacity:.55}.step{padding:11px 0;border-bottom:1px solid #e3eaf0}.step:last-child{border:0}.state{display:block;color:#657582;font-size:14px;overflow-wrap:anywhere}.ok{color:#167347}.bad{color:#b42626}.wait{color:#155c86}small{color:#657582;overflow-wrap:anywhere}
+</style></head><body><main>
+<h1>一路向北 · 云端连接测试</h1><p>请关闭 VPN，使用实际旅行时的网络。此页面仅测试连接，不读取或修改旅行账本。</p>
+<section><label for="key">Publishable Key（客户端公开密钥）</label><input id="key" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="粘贴在腾讯云生成的 Publishable Key"><small>环境：cheerful-lizard-d4fze1k36b8456bd<br>不要填写服务端 API Key。密钥不会显示在测试结果中。</small><button id="run">开始测试</button></section>
+<section aria-live="polite"><div class="step">1. 加载 CloudBase SDK<span class="state" id="sdk">待测试</span></div><div class="step">2. 匿名身份认证<span class="state" id="auth">待测试</span></div><div class="step">3. 调用 health-check 云函数<span class="state" id="fn">待测试</span></div><p id="summary">等待开始</p></section>
+<small>测试版本 CB-01 · 不包含攻略内容</small>
+</main><script>
+const el=id=>document.getElementById(id);
+const set=(id,msg,cls='')=>{el(id).textContent=msg;el(id).className='state '+cls;};
+const timeout=(job,ms=20000)=>new Promise((resolve,reject)=>{const t=setTimeout(()=>reject(new Error('请求超时')),ms);Promise.resolve(job).then(v=>{clearTimeout(t);resolve(v)},e=>{clearTimeout(t);reject(e)});});
+function loadSDK(){if(window.cloudbase)return Promise.resolve();return new Promise((resolve,reject)=>{const s=document.createElement('script');s.src='https://static.cloudbase.net/cloudbase-js-sdk/3.11.3/cloudbase.full.js';const t=setTimeout(()=>{s.remove();reject(new Error('SDK 加载超时'))},18000);s.onload=()=>{clearTimeout(t);window.cloudbase?resolve():reject(new Error('SDK 未初始化'))};s.onerror=()=>{clearTimeout(t);s.remove();reject(new Error('SDK 下载失败'))};document.head.appendChild(s);});}
+function role(key){try{const p=key.split('.')[1];return JSON.parse(atob(p.replace(/-/g,'+').replace(/_/g,'/'))).role}catch{return null}}
+function describe(e,key){let msg=String(e?.message||e?.errMsg||'请求失败');let code=e?.code||e?.errCode||'';msg=msg.split(key).join('[已隐藏]').replace(/(?:eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|Bearer\s+[^\s,;]+)/g,'[已隐藏]');return (code&&/^[\w.-]{1,60}$/.test(String(code))?String(code)+'：':'')+msg.slice(0,180);}
+let running=false;
+el('run').addEventListener('click',async()=>{
+if(running)return;const key=el('key').value.trim();if(!key){el('summary').textContent='请先粘贴 Publishable Key。';return}
+if(role(key)==='service_role'||/^sb_secret_/i.test(key)){el('summary').textContent='这是服务端密钥，请改用 Publishable Key。';return}
+running=true;el('run').disabled=true;['sdk','auth','fn'].forEach(id=>set(id,'待测试'));el('summary').textContent='测试中，请保持页面打开。';let stage='sdk';
+try{
+set('sdk','正在加载…','wait');await loadSDK();set('sdk','通过','ok');
+stage='auth';set('auth','正在认证…','wait');const app=window.cloudbase.init({env:'cheerful-lizard-d4fze1k36b8456bd',region:'ap-shanghai',accessKey:key,auth:{detectSessionInUrl:false}});
+let auth=app.auth;if(typeof auth?.signInAnonymously!=='function'&&typeof auth==='function')auth=app.auth();
+const login=await timeout(auth.signInAnonymously());if(login?.error)throw login.error;set('auth','通过','ok');
+stage='fn';set('fn','正在调用…','wait');const response=await timeout(app.callFunction({name:'health-check',data:{name:'test'}}));if(response?.error)throw response.error;if(response?.result===undefined||response?.result===null)throw new Error('云函数没有返回结果');let result=response.result;if(typeof result==='string'){try{result=JSON.parse(result)}catch{}}
+if(result?.error||result?.errorMessage)throw new Error('云函数返回错误，请检查后台日志');set('fn','通过：收到云函数返回结果','ok');el('summary').textContent='三项通过：本次网络下云端调用成功。尚未测试账本同步。';
+}catch(e){set(stage,'失败：'+describe(e,key),'bad');el('summary').textContent='本次未通过。请截图结果区域，勿截图或发送密钥。';}
+finally{running=false;el('run').disabled=false;el('key').value='';}
+});
+</script></body></html>
