@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>一路向北 · 回忆连接测试</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf2f6;color:#193247;font:16px/1.6 -apple-system,BlinkMacSystemFont,Arial,sans-serif}main{max-width:520px;margin:auto;padding:28px 18px}h1{font-size:25px;margin:0 0 10px}p{margin:8px 0 16px}section{background:white;border-radius:14px;padding:18px;margin:14px 0}label{font-weight:600;display:block}input,button{font:inherit;width:100%;padding:12px;border-radius:9px;margin-top:8px}input{border:1px solid #9aadb9}button{border:0;background:#155c86;color:white;font-weight:600}button:disabled{opacity:.55}.step{padding:11px 0;border-bottom:1px solid #e3eaf0}.step:last-child{border:0}.state{display:block;color:#657582;font-size:14px;overflow-wrap:anywhere}.ok{color:#167347}.bad{color:#b42626}.wait{color:#155c86}small{color:#657582;overflow-wrap:anywhere}
+</style></head><body><main>
+<h1>一路向北 · 回忆连接测试</h1>
+<p>自动生成一张很小的测试图片，不需要上传私人照片。本次会新增一条测试回忆，不修改真实账单或行程。</p>
+<section><label for="key">Publishable Key（客户端公开密钥）</label><input id="key" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="此前网络测试使用的 Key"><label for="token" style="margin-top:16px">LEDGER_TOKEN（64位随机字符）</label><input id="token" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="此前的共享密钥"><small>不要输入服务端 API Key。测试参数不会写入网页文件。</small><button id="run">开始测试</button></section>
+<section aria-live="polite">
+<div class="step">1. SDK 与匿名认证<span class="state" id="sdk">待测试</span></div>
+<div class="step">2. 无密钥访问拦截<span class="state" id="deny">待测试</span></div>
+<div class="step">3. 回忆数据库及存储连接<span class="state" id="probe">待测试</span></div>
+<div class="step">4. 获取临时上传许可<span class="state" id="sign">待测试</span></div>
+<div class="step">5. 上传测试照片<span class="state" id="upload">待测试</span></div>
+<div class="step">6. 保存回忆记录<span class="state" id="put">待测试</span></div>
+<div class="step">7. 下载并验证照片内容<span class="state" id="download">待测试</span></div>
+<div class="step">8. 隐藏测试回忆记录<span class="state" id="cleanup">待测试</span></div>
+<p id="summary">等待开始</p><small id="testid"></small></section>
+<small>MEMORY-CHECK-01 · 测试照片原文件仍保留于私有存储桶，可在测试后从控制台删除。</small>
+</main><script>
+const el=id=>document.getElementById(id);
+const set=(id,msg,cls='')=>{el(id).textContent=msg;el(id).className='state '+cls;};
+const timeout=(job,ms=20000)=>new Promise((resolve,reject)=>{const t=setTimeout(()=>reject(new Error('请求超时')),ms);Promise.resolve(job).then(v=>{clearTimeout(t);resolve(v)},e=>{clearTimeout(t);reject(e)});});
+function loadSDK(){if(window.cloudbase)return Promise.resolve();return new Promise((resolve,reject)=>{const s=document.createElement('script');s.src='https://static.cloudbase.net/cloudbase-js-sdk/3.11.3/cloudbase.full.js';const t=setTimeout(()=>{s.remove();reject(new Error('SDK 加载超时'))},18000);s.onload=()=>{clearTimeout(t);window.cloudbase?resolve():reject(new Error('SDK 未初始化'))};s.onerror=()=>{clearTimeout(t);s.remove();reject(new Error('SDK 下载失败'))};document.head.appendChild(s);});}
+function role(key){try{const p=key.split('.')[1];return JSON.parse(atob(p.replace(/-/g,'+').replace(/_/g,'/'))).role}catch{return null}}
+
+function safeError(e){const code=String(e?.code||e?.errCode||'');return /^[A-Z][A-Z0-9_]{1,70}$/.test(code)?code:'请求失败或超时'}
+async function invoke(app,data){
+ const response=await timeout(app.callFunction({name:'memory-sync',data}),25000);
+ if(response?.error)throw response.error;
+ let result=response?.result;if(typeof result==='string')result=JSON.parse(result);
+ if(!result||typeof result!=='object')throw new Error('无有效结果');
+ return result;
+}
+
+const origin='https://cheerful-lizard-d4fze1k36b8456bd.api.tcloudbasegateway.com';
+const bucket='north-trip-memories';
+const stages=['sdk','deny','probe','sign','upload','put','download','cleanup'];
+function ensure(r){if(r?.ok!==true||r.format!=='north-trip-memories-v1')throw {code:r?.error||'INVALID_RESPONSE'};return r;}
+function signed(raw,photo,upload){
+ const u=new URL(raw);
+ const p='/v1/storages/object/'+(upload?'upload/sign/':'sign/')+bucket+'/'+encodeURIComponent(photo);
+ if(u.origin!==origin||u.pathname!==p||!u.searchParams.get('token'))throw {code:'INVALID_SIGNED_URL'};
+ return u.href;
+}
+async function fetchChecked(url,opts){
+ let r;
+ try{r=await fetch(url,{...opts,credentials:'omit',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(20000)});}
+ catch{throw {code:'NETWORK_OR_CORS'};}
+ if(!r.ok)throw {code:'HTTP_'+r.status};
+ return r;
+}
+function picture(){return new Promise((resolve,reject)=>{
+ const c=document.createElement('canvas');c.width=320;c.height=200;
+ const ctx=c.getContext('2d');ctx.fillStyle='#146e66';ctx.fillRect(0,0,320,200);
+ ctx.fillStyle='#fff';ctx.font='24px sans-serif';ctx.fillText('NORTH TRIP TEST',48,108);
+ c.toBlob(b=>b&&b.type==='image/jpeg'?resolve(b):reject({code:'JPEG_UNAVAILABLE'}),'image/jpeg',0.85);
+});}
+async function digest(blob){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer()))).map(x=>x.toString(16).padStart(2,'0')).join('');}
+let running=false;
+el('run').addEventListener('click',async()=>{
+ if(running)return;
+ const key=el('key').value.trim(),token=el('token').value.trim();
+ if(!key||!(/^[a-f0-9]{64}$/.test(token))){el('summary').textContent='请填写客户端 Publishable Key 和64位小写十六进制密钥。';return}
+ if(role(key)==='service_role'||/^sb_secret_/i.test(key)){el('summary').textContent='请勿输入服务端密钥。';return}
+ running=true;el('run').disabled=true;el('key').value='';el('token').value='';
+ stages.forEach(id=>set(id,'待测试'));el('summary').textContent='测试进行中，请保持页面打开。';el('testid').textContent='';
+ let stage='sdk';
+ const id='test-'+crypto.randomUUID(),photoId=crypto.randomUUID(),photo=id+'--'+photoId+'.jpg';
+ const mark=(s,m)=>{stage=s;set(s,m,'wait')};
+ try{
+ mark('sdk','连接中…');await loadSDK();
+ const app=window.cloudbase.init({env:'cheerful-lizard-d4fze1k36b8456bd',region:'ap-shanghai',accessKey:key,auth:{detectSessionInUrl:false}});
+ let auth=app.auth;if(typeof auth?.signInAnonymously!=='function'&&typeof auth==='function')auth=app.auth();
+ const login=await timeout(auth.signInAnonymously());if(login?.error)throw login.error;set('sdk','通过','ok');
+ const call=(mode,extra={})=>invoke(app,{mode,token,...extra}).then(ensure);
+ mark('deny','验证中…');const denied=await invoke(app,{mode:'probe'});
+ if(denied.ok!==false||denied.error!=='DENIED')throw {code:'UNEXPECTED_ACCESS'};
+ set('deny','通过：DENIED','ok');
+ mark('probe','连接中…');const probe=await call('probe');if(!probe.database||!probe.storage)throw {code:'PROBE_FAILED'};
+ set('probe','通过','ok');
+ mark('sign','获取许可…');const blob=await picture();const expected=await digest(blob);
+ const permit=await call('sign-upload',{id,photoId});
+ if(permit.photo_key!==photo||permit.method!=='PUT')throw {code:'INVALID_UPLOAD_PERMIT'};
+ const url=signed(permit.url,photo,true);set('sign','通过','ok');
+ el('testid').textContent='测试文件名：'+photo;
+ mark('upload','上传中…');await fetchChecked(url,{method:'PUT',headers:{'Content-Type':'image/jpeg'},body:blob});
+ set('upload','通过：'+blob.size+' 字节','ok');
+ mark('put','保存中…');
+ const row={id,travel_date:'2027-01-02',place:'同步测试',note:'自动生成的测试回忆，请忽略',photo_key:photo,expense_id:null,created_at:Date.now(),rev:1,mutation:crypto.randomUUID(),deleted:false};
+ const saved=await call('put',{row});if(saved.row?.id!==id||saved.row?.photo_key!==photo)throw {code:'INVALID_SAVED_ROW'};
+ set('put','通过','ok');
+ mark('download','下载中…');const read=await call('sign-download',{id});
+ const response=await fetchChecked(signed(read.url,photo,false),{method:'GET'});
+ if(await digest(await response.blob())!==expected)throw {code:'PHOTO_MISMATCH'};
+ set('download','通过：照片与源文件一致','ok');
+ mark('cleanup','隐藏测试记录…');const removed=await call('put',{row:{...row,deleted:true,rev:2,mutation:crypto.randomUUID()}});
+ if(removed.row?.deleted!==true)throw {code:'CLEANUP_FAILED'};
+ set('cleanup','通过','ok');el('summary').textContent='八项均通过。照片上传、保存、下载已验证；两设备同步将在正式网页测试。';
+ }catch(e){set(stage,'失败：'+safeError(e),'bad');el('summary').textContent='测试未完成，只截图结果区域；可能已留下测试照片或记录。';}
+ finally{running=false;el('run').disabled=false;el('key').value='';el('token').value='';}
+});
+</script></body></html>
