@@ -45,7 +45,7 @@ async function doSync(){
  localStorage.setItem(SYNC_KEY,JSON.stringify({...cfg,acked}));cfg.acked=acked;succeeded=true;
  const changed=before!==JSON.stringify(merged),unsent=pendingRows(cfg).length;
  setSyncText(unsent?'还有 '+unsent+' 条本机变更待同步':'上次同步：'+new Date().toLocaleString('zh-CN'));
- if(changed&&canRefreshLedger()){const y=scrollY;render();scrollTo(0,y)}else if(changed&&tab==='money'){setSyncText(syncText+' · 切换页面可刷新明细')}
+ if(changed&&canRefreshLedger()){const y=scrollY;render();scrollTo(0,y)}else if(changed&&tab==='memories'&&!memBusy){const y=scrollY;render();scrollTo(0,y)}else if(changed&&tab==='money'){setSyncText(syncText+' · 切换页面可刷新明细')}
  }catch(e){if(syncCfg===cfg){setSyncText('同步未完成，本机记录保留；'+safeSyncError(e));appJob=null;appKey=''}}
  finally{syncBusy=false;if(syncCfg&&(syncAgain||succeeded&&pendingRows(syncCfg).length))queueSync()}
 }

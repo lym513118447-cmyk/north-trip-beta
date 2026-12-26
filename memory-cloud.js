@@ -5,7 +5,7 @@ let memSyncBusy=false,memSyncTimer=0,memSyncAgain=false,memStatus='未开启回�
 const memEnabled=()=>{try{return !!syncCfg&&localStorage.getItem(MEMORY_OPT)===syncCfg.token}catch{return false}};
 const activeMemories=()=>memoryList.filter(x=>!x.deleted&&!x.id.startsWith('test-'));
 function normalizeMemory(x){
- const id=x.id,photo=x.photo instanceof Blob?x.photo:null;
+ const id=x.id,photo=x.photoBytes instanceof ArrayBuffer&&x.photoBytes.byteLength?new Blob([x.photoBytes],{type:'image/jpeg'}):x.photo instanceof Blob?x.photo:null;
  return {...x,photo,photo_key:typeof x.photo_key==='string'?x.photo_key:photo?id+'--'+id+'.jpg':null,expense_id:goodId(x.expense_id)?x.expense_id:null,rev:Number.isInteger(x.rev)&&x.rev>0?x.rev:1,mutation:goodId(x.mutation)?x.mutation:id,deleted:x.deleted===true,synced:x.synced===true};
 }
 function wireMemory(x){return {id:x.id,travel_date:x.date,place:x.place,note:x.note,photo_key:x.photo_key,expense_id:x.expense_id,created_at:x.createdAt,rev:x.rev,mutation:x.mutation,deleted:x.deleted}}
@@ -14,18 +14,19 @@ function validRemoteMemory(x){
 }
 function cmpMemory(a,b){return a.deleted!==b.deleted?(a.deleted?1:-1):a.rev!==b.rev?a.rev-b.rev:a.mutation===b.mutation?0:a.mutation>b.mutation?1:-1}
 function remoteMemory(r,old){
- return {id:r.id,date:r.travel_date,place:r.place,note:r.note,photo:r.deleted?null:old?.photo_key===r.photo_key?old.photo:null,photo_key:r.photo_key,expense_id:r.expense_id,createdAt:r.created_at,rev:r.rev,mutation:r.mutation,deleted:r.deleted,synced:true,pendingExpense:old?.pendingExpense||null};
+ return {id:r.id,date:r.travel_date,place:r.place,note:r.note,photo:r.deleted?null:old?.photo_key===r.photo_key?old.photo:null,photoBytes:!r.deleted&&old?.photo_key===r.photo_key?old.photoBytes:null,photo_key:r.photo_key,expense_id:r.expense_id,createdAt:r.created_at,rev:r.rev,mutation:r.mutation,deleted:r.deleted,synced:true,pendingExpense:old?.pendingExpense||null};
 }
 async function updateMemory(id,fn){
  const db=await openMemoryDb();return new Promise((resolve,reject)=>{
  const tx=db.transaction('moments','readwrite'),s=tx.objectStore('moments'),r=s.get(id);let value;
- r.onsuccess=()=>{try{value=fn(r.result?normalizeMemory(r.result):null);if(value)s.put(value)}catch(e){tx.abort();reject(e)}};
+ r.onsuccess=()=>{try{value=fn(r.result?normalizeMemory(r.result):null);if(value)s.put(value.photoBytes instanceof ArrayBuffer?{...value,photo:null}:value)}catch(e){tx.abort();reject(e)}};
  tx.oncomplete=()=>{db.close();resolve(value)};tx.onerror=tx.onabort=()=>{db.close();reject(tx.error||Error('LOCAL_SAVE'))};
  });
 }
 async function readMemories(){
+ const stamp=()=>JSON.stringify(memoryList.map(x=>[wireMemory(x),x.synced,x.photo?.size||0,!!x.photoBytes]));const before=stamp(),wasReady=memoryReady;
  try{memoryList=(await memTx('readonly',s=>s.getAll())).map(normalizeMemory);memoryReady=true;await flushMemoryExpenses()}catch{memoryReady=false}
- if(tab==='memories'&&!memBusy){const y=scrollY;render();scrollTo(0,y)}
+ if(tab==='memories'&&!memBusy&&(before!==stamp()||wasReady!==memoryReady)){const y=scrollY;render();scrollTo(0,y)}
 }
 async function flushMemoryExpenses(){
  if(!data)return;
@@ -61,7 +62,7 @@ async function memoryFetch(url,options){
 }
 async function syncRemote(r){
  if(!validRemoteMemory(r))throw Error('INVALID_RESPONSE');if(r.id.startsWith('test-'))return;
- await updateMemory(r.id,old=>!old||cmpMemory(r,old)>=0?remoteMemory(r,old):old);
+ await updateMemory(r.id,old=>!old||cmpMemory(r,old)>0||cmpMemory(r,old)===0&&!old.synced?remoteMemory(r,old):null);
 }
 async function fetchMemoryRows(app,cfg){
  let after=null;
@@ -100,7 +101,7 @@ async function doMemorySync(){
    checkSession(cfg);try{const p=await memoryCall(app,cfg,'sign-download',{id:x.id});if(p.photo_key!==x.photo_key)throw Error('INVALID_RESPONSE');
     const r=await memoryFetch(memoryURL(p.url,x.photo_key,false),{method:'GET'}),blob=await r.blob();
     if(blob.type.split(';')[0]!=='image/jpeg'||blob.size>2*1024*1024||!blob.size)throw Error('INVALID_PHOTO');
-    checkSession(cfg);await updateMemory(x.id,old=>old&&!old.deleted&&old.photo_key===x.photo_key?{...old,photo:blob}:old);
+    const photoBytes=await blob.arrayBuffer();checkSession(cfg);await updateMemory(x.id,old=>old&&!old.deleted&&old.photo_key===x.photo_key?{...old,photo:null,photoBytes}:null);
    }catch(e){checkSession(cfg);failed++}
   }
   checkSession(cfg);await readMemories();
@@ -132,20 +133,80 @@ async function saveMoment(f){
  if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||(!file&&!note&&!place&&!expenseId)){notify('请选择照片、填写地点或写一句随笔');return}
  memBusy=true;const btn=f.querySelector('button[type=submit]');btn.disabled=true;
  try{if(!memoryReady)throw Error('本地照片库尚未就绪');const photo=file?await imageCompress(file):null,id=uuid();
-  const m={id,date,place,note,photo,photo_key:photo?id+'--'+uuid()+'.jpg':null,expense_id:expenseId,createdAt:Date.now(),rev:1,mutation:uuid(),deleted:false,synced:false,pendingExpense:expense};
+  const m={id,date,place,note,photo:null,photoBytes:photo?await photo.arrayBuffer():null,photo_key:photo?id+'--'+uuid()+'.jpg':null,expense_id:expenseId,createdAt:Date.now(),rev:1,mutation:uuid(),deleted:false,synced:false,pendingExpense:expense};
   await memTx('readwrite',s=>s.put(m));await readMemories();$('#momentDialog').close();f.reset();render();queueMemorySync();
   notify(expense&&local.expenses.some(x=>x.id===expense.id)?'已保存回忆并记账':expense?'回忆已保存，账单待本机补记':'回忆已保存到本机');
  }catch(e){notify('保存失败：'+e.message)}finally{memBusy=false;btn.disabled=false}
 }
 async function deleteMemory(id){
  if(!confirm('删除这条回忆？开启共享后，其他设备也将隐藏此条；关联账单不删除。云端照片原文件暂保留。'))return;
- try{await updateMemory(id,x=>x&&!x.deleted?{...x,deleted:true,rev:x.rev+1,mutation:uuid(),synced:false,photo:null}:x);await readMemories();queueMemorySync();notify('已删除回忆')}catch{notify('删除失败')}
+ try{await updateMemory(id,x=>x&&!x.deleted?{...x,deleted:true,rev:x.rev+1,mutation:uuid(),synced:false,photo:null,photoBytes:null}:x);await readMemories();queueMemorySync();notify('已删除回忆')}catch{notify('删除失败')}
 }
 function memoryPage(){
  const visible=activeMemories(),items=visible.filter(x=>filterMemory==='all'||x.date===filterMemory).sort((a,b)=>b.date.localeCompare(a.date)||b.createdAt-a.createdAt);
  return '<div class="hero"><div class="eyebrow">旅行回忆</div><h1>留住这一刻</h1><p>照片、随笔和消费记录，留给旅途结束后的自己。</p>'+button('moment','＋ 记录旅行瞬间','btn','data-date="'+esc(today())+'"')+'</div>'+
  '<div class="card"><div class="row"><strong>'+visible.length+' 个瞬间</strong><span class="tag">'+(memEnabled()?'共享已开启':'本机保存')+'</span></div><p id="mem-status" class="muted" role="status">'+esc(memEnabled()?(memStatus==='未开启回忆共享'?'等待同步':memStatus):'回忆仅保存在本机')+'</p>'+button('memtoggle',memEnabled()?'暂停共享':'开启两人共享','btn ghost wide')+(memEnabled()?button('memsync','立即同步','btn primary wide'):'')+'<p class="muted">照片压缩至最长边不超过2400像素、2MB以内，原片保留在相册。离线可记录，联网打开应用后补同步。</p><details><summary>备份与纪念册</summary>'+button('memexport','导出回忆备份','btn ghost wide')+button('memimport','导入/合并回忆备份','btn ghost wide')+button('albumexport','生成旅行纪念册（HTML）','btn ghost wide')+'</details></div>'+
  '<div class="dates"><button data-action="memfilter" data-date="all" class="'+(filterMemory==='all'?'on':'')+'">全部</button>'+data.days.map(x=>'<button data-action="memfilter" data-date="'+esc(x.date)+'" class="'+(filterMemory===x.date?'on':'')+'">'+esc(label(x.date))+'</button>').join('')+'</div>'+
- (!memoryReady?'<div class="card warning">本地照片库暂不可用。</div>':'')+(items.length?items.map(x=>{const e=activeExpenses().find(y=>y.id===x.expense_id);return '<article class="card moment"><div class="row"><span class="tag">'+esc(x.date)+'</span>'+button('memdelete','删除','btn mini ghost','data-id="'+esc(x.id)+'"')+'</div>'+(x.place?'<h3>'+esc(x.place)+'</h3>':'')+(x.photo instanceof Blob?'<img loading="lazy" class="momentphoto" src="'+memImage(x.photo)+'" alt="'+esc(x.place||'旅行照片')+'">':x.photo_key?'<p class="muted">照片待下载，联网同步后可查看</p>':'')+(x.note?'<p>'+esc(x.note)+'</p>':'')+(e?'<p class="tag">'+esc(e.category)+' · '+fmt(e.cents/100)+'</p>':x.expense_id?'<p class="muted">关联账单待同步或已删除</p>':'')+(x.photo instanceof Blob?button('memdownload','保存照片副本','btn mini ghost','data-id="'+esc(x.id)+'"'):'')+(memEnabled()&&!x.synced?'<p class="muted">待上传</p>':'')+'</article>'}).join(''):'<div class="empty"><h3>还没有这一日的回忆</h3><p class="muted">旅途中随时添加照片，或者写一句话。</p></div>');
+ (!memoryReady?'<div class="card warning">本地照片库暂不可用。</div>':'')+(items.length?items.map(x=>{const e=activeExpenses().find(y=>y.id===x.expense_id);return '<article class="card moment"><div class="row"><span class="tag">'+esc(x.date)+'</span>'+button('memdelete','删除','btn mini ghost','data-id="'+esc(x.id)+'"')+'</div>'+(x.place?'<h3>'+esc(x.place)+'</h3>':'')+(x.photo instanceof Blob?'<figure class="memory-photo-wrap"><img class="momentphoto" data-memory-photo="'+esc(x.id)+'" alt="'+esc(x.place||'旅行照片')+'"><figcaption class="muted memory-photo-state">正在读取本机照片…</figcaption><button class="btn mini ghost memory-photo-retry" data-action="memrepair" data-id="'+esc(x.id)+'" hidden>重新读取照片</button></figure>':x.photo_key?'<p class="muted">照片待下载，联网同步后可查看</p>':'')+(x.note?'<p>'+esc(x.note)+'</p>':'')+(e?'<p class="tag">'+esc(e.category)+' · '+fmt(e.cents/100)+'</p>':x.expense_id?'<p class="muted">关联账单待同步或已删除</p>':'')+(x.photo instanceof Blob?button('memdownload','保存照片副本','btn mini ghost','data-id="'+esc(x.id)+'"'):'')+(memEnabled()&&!x.synced?'<p class="muted">待上传</p>':'')+'</article>'}).join(''):'<div class="empty"><h3>还没有这一日的回忆</h3><p class="muted">旅途中随时添加照片，或者写一句话。</p></div>');
 }
 function guardMemoryExport(){if(activeMemories().some(x=>x.photo_key&&!x.photo)){notify('还有照片尚未下载，请完成同步后再导出');return false}return true}
+
+// Render local JPEG bytes directly, avoiding short-lived object URLs in iOS Safari.
+let photoObserver=null;
+const repairJobs=new Map();
+async function imageDataFor(blob){
+ if(!(blob instanceof Blob)||!blob.size)throw Error('PHOTO_MISSING');
+ // FileReader is reliable for both older IndexedDB records and freshly reconstructed JPEGs.
+ const data=await timed(blobData(blob),10000);
+ if(typeof data!=='string'||!/^data:image\/jpeg;base64,/.test(data))throw Error('INVALID_PHOTO');
+ return data;
+}
+function loadImageData(img,src){return new Promise((resolve,reject)=>{
+ if(!img.isConnected)return resolve();
+ const timer=setTimeout(()=>finish(false),12000);
+ function finish(ok){clearTimeout(timer);img.onload=null;img.onerror=null;ok?resolve():reject(Error('PHOTO_DECODE'))}
+ img.onload=()=>finish(true);img.onerror=()=>finish(false);img.src=src;if(img.complete&&img.naturalWidth>0)finish(true);
+})}
+async function repairMemoryPhoto(id){
+ if(repairJobs.has(id))return repairJobs.get(id);
+ const job=(async()=>{
+  const old=normalizeMemory(await memTx('readonly',s=>s.get(id))||{id});
+  if(!old.synced||old.deleted||!old.photo_key||!memEnabled()||!navigator.onLine)throw Error('PHOTO_UNAVAILABLE');
+  const cfg=syncCfg,app=await cloudApp(cfg.key),permit=await memoryCall(app,cfg,'sign-download',{id});
+  if(permit.photo_key!==old.photo_key)throw Error('INVALID_RESPONSE');
+  const r=await memoryFetch(memoryURL(permit.url,old.photo_key,false),{method:'GET'}),blob=await r.blob();
+  if(blob.type.split(';')[0]!=='image/jpeg'||blob.size>2*1024*1024||!blob.size)throw Error('INVALID_PHOTO');
+  const photoBytes=await blob.arrayBuffer();checkSession(cfg);
+  const saved=await updateMemory(id,x=>x&&!x.deleted&&x.photo_key===old.photo_key?{...x,photo:null,photoBytes}:null);
+  if(!saved)throw Error('PHOTO_CHANGED');
+  const fresh=normalizeMemory(saved);
+  memoryList=memoryList.map(x=>x.id===id&&x.photo_key===old.photo_key&&!x.deleted?fresh:x);
+  return fresh.photo;
+ })();
+ repairJobs.set(id,job);try{return await job}finally{repairJobs.delete(id)}
+}
+async function displayMemoryPhoto(img,force=false){
+ if(!img.isConnected||img.dataset.loading==='1')return;
+ img.dataset.loading='1';
+ const wrap=img.closest('.memory-photo-wrap'),state=wrap.querySelector('.memory-photo-state'),retry=wrap.querySelector('.memory-photo-retry');
+ retry.hidden=true;state.hidden=false;state.textContent='正在读取照片…';
+ try{
+  let x=memoryList.find(x=>x.id===img.dataset.memoryPhoto&&!x.deleted);
+  if(!x)throw Error('PHOTO_MISSING');
+  if(force&&x.synced&&memEnabled()&&navigator.onLine){let repaired=await repairMemoryPhoto(x.id);await loadImageData(img,await imageDataFor(repaired));}
+  else{try{await loadImageData(img,await imageDataFor(x.photo))}catch(e){let repaired=await repairMemoryPhoto(x.id);await loadImageData(img,await imageDataFor(repaired));}}
+  state.hidden=true;
+ }catch{img.removeAttribute('src');state.textContent='这张照片暂时无法读取。已同步的照片可联网重新下载；未同步照片请勿删除记录。';retry.hidden=false;}
+ finally{img.dataset.loading='0'}
+}
+function hydrateMemoryPhotos(){
+ photoObserver?.disconnect();photoObserver=null;
+ if(tab!=='memories')return;
+ const imgs=document.querySelectorAll('[data-memory-photo]');
+ if('IntersectionObserver'in window){photoObserver=new IntersectionObserver(entries=>{for(const e of entries)if(e.isIntersecting){photoObserver.unobserve(e.target);displayMemoryPhoto(e.target)}},{rootMargin:'500px'});imgs.forEach(i=>photoObserver.observe(i))}
+ else imgs.forEach(i=>displayMemoryPhoto(i));
+}
+function retryMemoryPhoto(id){
+ const img=[...document.querySelectorAll('[data-memory-photo]')].find(x=>x.dataset.memoryPhoto===id);
+ if(img)displayMemoryPhoto(img,true);
+}
