@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>一路向北 · 账单连接测试</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf2f6;color:#193247;font:16px/1.6 -apple-system,BlinkMacSystemFont,Arial,sans-serif}main{max-width:520px;margin:auto;padding:28px 18px}h1{font-size:25px;margin:0 0 10px}p{margin:8px 0 16px}section{background:white;border-radius:14px;padding:18px;margin:14px 0}label{font-weight:600;display:block}input,button{font:inherit;width:100%;padding:12px;border-radius:9px;margin-top:8px}input{border:1px solid #9aadb9}button{border:0;background:#155c86;color:white;font-weight:600}button:disabled{opacity:.55}.step{padding:11px 0;border-bottom:1px solid #e3eaf0}.step:last-child{border:0}.state{display:block;color:#657582;font-size:14px;overflow-wrap:anywhere}.ok{color:#167347}.bad{color:#b42626}.wait{color:#155c86}small{color:#657582;overflow-wrap:anywhere}
+</style></head><body><main>
+<h1>一路向北 · 账单连接测试</h1><p>关闭 VPN。只读取空批次同步结果，不新增、修改或删除账单；不显示账单内容。</p>
+<section><label for="key">Publishable Key（客户端公开密钥）</label><input id="key" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="粘贴此前网络测试使用的 Key"><label for="token" style="margin-top:16px">LEDGER_TOKEN（64位随机字符）</label><input id="token" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="粘贴账单同步密钥"><small>不要输入服务端 API Key。测试完成后输入框会清空。</small><button id="run">开始测试</button></section>
+<section aria-live="polite"><div class="step">1. 加载 CloudBase SDK<span class="state" id="sdk">待测试</span></div><div class="step">2. 匿名身份认证<span class="state" id="auth">待测试</span></div><div class="step">3. 无密钥请求应当被拒绝<span class="state" id="deny">待测试</span></div><div class="step">4. 正确密钥访问数据库<span class="state" id="fn">待测试</span></div><p id="summary">等待开始</p></section>
+<small>测试版本 LEDGER-CHECK-01 · 仅连接诊断</small>
+</main><script>
+const el=id=>document.getElementById(id);
+const set=(id,msg,cls='')=>{el(id).textContent=msg;el(id).className='state '+cls;};
+const timeout=(job,ms=20000)=>new Promise((resolve,reject)=>{const t=setTimeout(()=>reject(new Error('请求超时')),ms);Promise.resolve(job).then(v=>{clearTimeout(t);resolve(v)},e=>{clearTimeout(t);reject(e)});});
+function loadSDK(){if(window.cloudbase)return Promise.resolve();return new Promise((resolve,reject)=>{const s=document.createElement('script');s.src='https://static.cloudbase.net/cloudbase-js-sdk/3.11.3/cloudbase.full.js';const t=setTimeout(()=>{s.remove();reject(new Error('SDK 加载超时'))},18000);s.onload=()=>{clearTimeout(t);window.cloudbase?resolve():reject(new Error('SDK 未初始化'))};s.onerror=()=>{clearTimeout(t);s.remove();reject(new Error('SDK 下载失败'))};document.head.appendChild(s);});}
+function role(key){try{const p=key.split('.')[1];return JSON.parse(atob(p.replace(/-/g,'+').replace(/_/g,'/'))).role}catch{return null}}
+
+function safeError(e){const code=String(e?.code||e?.errCode||'');return /^[A-Z][A-Z0-9_]{1,70}$/.test(code)?code:'请求失败或超时'}
+async function invoke(app,data){
+ const response=await timeout(app.callFunction({name:'ledger-sync',data}),25000);
+ if(response?.error)throw response.error;
+ let result=response?.result;if(typeof result==='string')result=JSON.parse(result);
+ if(!result||typeof result!=='object')throw new Error('无有效结果');
+ return result;
+}
+let running=false;
+el('run').addEventListener('click',async()=>{
+ if(running)return;
+ const key=el('key').value.trim(),token=el('token').value.trim();
+ if(!key||!(/^[a-f0-9]{64}$/.test(token))){el('summary').textContent='请填写客户端 Publishable Key 和64位小写十六进制账单密钥。';return}
+ if(role(key)==='service_role'||/^sb_secret_/i.test(key)){el('summary').textContent='不要填写服务端密钥，请改用 Publishable Key。';return}
+ running=true;el('run').disabled=true;el('key').value='';el('token').value='';
+ ['sdk','auth','deny','fn'].forEach(id=>set(id,'待测试'));el('summary').textContent='测试中，请保持页面打开。';let stage='sdk';
+ try{
+ set('sdk','正在加载…','wait');await loadSDK();set('sdk','通过','ok');
+ stage='auth';set('auth','正在认证…','wait');
+ const app=window.cloudbase.init({env:'cheerful-lizard-d4fze1k36b8456bd',region:'ap-shanghai',accessKey:key,auth:{detectSessionInUrl:false}});
+ let auth=app.auth;if(typeof auth?.signInAnonymously!=='function'&&typeof auth==='function')auth=app.auth();
+ const login=await timeout(auth.signInAnonymously());if(login?.error)throw login.error;set('auth','通过','ok');
+ stage='deny';set('deny','正在验证…','wait');
+ let r=await invoke(app,{mode:'sync',expenses:[]});
+ if(r.ok!==false||r.error!=='DENIED')throw {code:r.ok===true?'UNEXPECTED_ACCESS':String(r.error||'UNEXPECTED_RESPONSE')};
+ set('deny','通过：DENIED','ok');
+ stage='fn';set('fn','正在访问数据库…','wait');
+ r=await invoke(app,{mode:'sync',token,expenses:[]});
+ if(r.ok!==true||r.format!=='north-trip-ledger-v3'||!Array.isArray(r.expenses))throw {code:String(r.error||'INVALID_RESPONSE')};
+ set('fn','通过：收到数据库返回（记录数 '+r.expenses.length+'）','ok');
+ el('summary').textContent='四项通过：正式账单同步接口连接成功。本次未测试写入或多设备同步。';
+ }catch(e){set(stage,'失败：'+safeError(e),'bad');el('summary').textContent='本次未通过。请只截图结果区域。';}
+ finally{running=false;el('run').disabled=false;el('key').value='';el('token').value='';}
+});
+</script></body></html>
