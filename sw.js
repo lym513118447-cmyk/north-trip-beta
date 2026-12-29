@@ -1,9 +1,9 @@
-/* V1.2: versioned app shell only. No access to user data or cloud credentials. */
+/* V1.4: versioned app shell only. No access to user data or cloud credentials. */
 'use strict';
-const RELEASE='1.2';
-const CACHE='northtrip-beta-shell-release-1.2';
-const OLD_CACHES=['northtrip-beta-shell-release-1.1-v11-native'];
-const ASSETS=['./index.html','./features.js?v=release12','./memory-cloud.js?v=release12','./design.js?v=release12','./design.css?v=release12','./guide-v11-native.js?v=release12','./ledger-v12.js?v=release12','./winter-cover.jpg','./manifest.webmanifest?v=12','./icon-192.png?v=12','./icon-512.png?v=12'];
+const RELEASE='1.4';
+const CACHE='northtrip-beta-shell-release-1.4';
+const OLD_CACHES=['northtrip-beta-shell-release-1.2','northtrip-beta-shell-release-1.1-v11-native'];
+const ASSETS=['./index.html','./features.js?v=release14','./memory-cloud.js?v=release14','./design.js?v=release14','./design.css?v=release14','./guide-v11-native.js?v=release14','./ledger-v12.js?v=release14','./winter-cover.jpg','./manifest.webmanifest?v=14','./icon-192.png?v=14','./icon-512.png?v=14'];
 const scope=new URL('./',self.location.href);
 const assetUrl=u=>new URL(u,scope).href;
 const indexUrl=assetUrl('./index.html');
@@ -50,7 +50,7 @@ self.addEventListener('fetch',e=>{
   e.respondWith((async()=>{const c=await caches.open(CACHE);return await c.match(u.href)||fetch(r)})());return;
  }
  // A previous-version tab can still request its own cached JS/CSS after a worker upgrade.
- if(u.search==='?v=release11'||['manifest.webmanifest','icon-192.png','icon-512.png'].some(n=>u.href===assetUrl('./'+n))){
+ if(['?v=release11','?v=release12','?v=12'].includes(u.search)||['manifest.webmanifest','icon-192.png','icon-512.png'].some(n=>u.href===assetUrl('./'+n))){
   e.respondWith((async()=>{for(const name of OLD_CACHES){if((await caches.keys()).includes(name)){const c=await caches.open(name),old=await c.match(r);if(old)return old}}return fetch(r)})());
  }
 });

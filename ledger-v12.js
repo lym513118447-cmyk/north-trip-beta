@@ -1,5 +1,5 @@
 'use strict';
-// V1.2 ledger view only. Preserve the canonical expense wire format, IDs and storage keys.
+// V1.4 ledger view only. Preserve the canonical expense wire format, IDs and storage keys.
 // Actual prepaid totals come exclusively from data.costs. Tickets/hotels are allocation evidence,
 // never additional charges. Ambiguous entries remain visible under "待分配", not guessed into totals.
 let ledgerDate='all',ledgerType='all';
@@ -40,11 +40,8 @@ function prepaidRows(trip){
   if(/往返.*机票|机票.*往返/.test(title)){
    const ts=tr(t=>/GJ\d+|航班|飞机|机票/.test(t.title));
    if(fromTickets(c,i,ts,'交通'))return;
-   // The round-trip order has no separate fare per flight in the current itinerary.
-   // Assign equal shares to use dates (explicitly an allocation, not the actual segment fare).
-   if(ts.length===2&&ts.every(t=>t.price==null)&&new Set(ts.map(t=>t.date)).size===2){
-    add(c,i,splitCents(cents,ts.map(t=>t.date)).map((x,j)=>({...x,title:ts[j].title,note:'往返合并订单均摊；非单程实际票价'})),'交通');ts.forEach(t=>used.add(t.id));return;
-   }
+   // Combined fare stays unassigned until an actual segment split is available.
+   add(c,i,[],'交通');return;
   }
   let matches=tr(t=>t.title===title||t.title.replace(/\s/g,'')===title.replace(/\s/g,''));
   if(!matches.length){
