@@ -1,0 +1,48 @@
+<!doctype html><html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>一路向北 · 更新攻略</title>
+<style>
+body{background:#f1f6fa;color:#20394b;font:16px/1.65 system-ui;margin:0;padding:6vh 20px}
+main{max-width:420px;margin:auto;background:white;border-radius:20px;padding:24px}h1{font-size:22px;margin:0}small{display:block;color:#526675}button{font:inherit;width:100%;background:#245983;color:white;padding:12px;border:0;border-radius:12px;margin-top:20px}
+</style></head><body><main><h1>一路向北 · 更新攻略</h1>
+<p id="msg" role="status">正在检查离线程序…</p>
+<small>此页只更新网页程序。保留此浏览器里的私人行程、账本、照片和已下载的配图。</small>
+<button id="retry" hidden>重新检查</button></main>
+<script>
+const message=document.getElementById('msg'),retry=document.getElementById('retry');
+const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+function limit(p,ms){let id;return Promise.race([p,new Promise((_,reject)=>{id=setTimeout(()=>reject(Error('请求超时')),ms)})]).finally(()=>clearTimeout(id))}
+async function current(){
+ const worker=navigator.serviceWorker.controller;
+ if(!worker)return '';
+ const channel=new MessageChannel();
+ try{return await limit(new Promise(resolve=>{
+ channel.port1.onmessage=e=>resolve(e.data?.release||'');
+ worker.postMessage({type:'NORTH_RELEASE'},[channel.port2])
+ }),1200)}catch{return ''}finally{channel.port1.close()}
+}
+async function run(){
+ retry.hidden=true;
+ if(!navigator.serviceWorker){message.textContent='此浏览器无法启用离线程序。请用原来打开攻略的浏览器重试。';return}
+ let previous=await current();
+ try{
+ const newer=v=>/^\d+\.\d+\.\d+$/.test(v)&&v.localeCompare('1.4.3','en',{numeric:true})>=0;
+ if(!newer(previous)){
+ message.textContent=(previous?'当前离线程序 V'+previous+'。':'')+'正在联网更新，请保持页面打开。';
+ await limit(navigator.serviceWorker.register('./sw.js?refresh='+Date.now(),{scope:'./',updateViaCache:'none'}),45000);
+ for(let i=0;i<20;i++){
+ previous=await current();
+ if(newer(previous))break;
+ await delay(500)
+ }
+ }
+ if(!newer(previous))throw Error('离线程序尚未切换到新版');
+ message.textContent='已确认离线程序 V'+previous+'，正在打开攻略…';
+ location.replace(new URL('./',location.href).href)
+ }catch(e){
+ message.textContent=(previous?'当前离线程序 V'+previous+'。':'')+(e.message||'检查失败')+'。请保持联网，再点重新检查。';
+ retry.hidden=false
+ }
+}
+retry.onclick=run;run()
+</script></body></html>
