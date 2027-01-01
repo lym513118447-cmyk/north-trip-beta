@@ -26,7 +26,7 @@ async function run(){
  if(!navigator.serviceWorker){message.textContent='此浏览器无法启用离线程序。请用原来打开攻略的浏览器重试。';return}
  let previous=await current();
  try{
- const newer=v=>/^\d+\.\d+\.\d+$/.test(v)&&v.localeCompare('1.4.4','en',{numeric:true})>=0;
+ const newer=v=>/^\d+\.\d+\.\d+$/.test(v)&&v.localeCompare('1.4.5','en',{numeric:true})>=0;
  if(!newer(previous)){
  message.textContent=(previous?'当前离线程序 V'+previous+'。':'')+'正在联网更新，请保持页面打开。';
  await limit(navigator.serviceWorker.register('./sw.js?refresh='+Date.now(),{scope:'./',updateViaCache:'none'}),45000);
